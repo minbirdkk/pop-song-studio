@@ -80,7 +80,7 @@ function draw(){
  $('meta').innerHTML=`<span>${esc(S.title)}${S.lines.length?`, ${li+1}/${S.lines.length}`:''}</span>`+(by?`<span>${esc(by)}</span>`:'')+(S.id==='loud'||vid?'':`<a target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(q)}">유튜브에서 원곡 찾기</a>`)
  $('lyric').innerHTML=A.chunks.map((c,n)=>`<button class="chunk" data-c="${n}" title="눌러서 이 부분만 듣기"><span class="row">${c.c.map((i,x)=>(x?'<span class="arc" aria-hidden="true"></span>':'')+word(A.words[i],i)).join('')}</span>${koOn&&!mode&&c.ko?`<span class="ko" lang="ko">${esc(c.ko).replace(/r/g,'<small>r</small>')}</span>`:''}</button>`).join('')
  $('mean').textContent=L.ko||'';$('mean').hidden=vid&&!L.ko
- $('lyric').hidden=!has;$('modes').hidden=$('koBtn').hidden=$('check').hidden=!has
+ $('lyric').hidden=!has;$('modes').hidden=$('koBtn').hidden=!has;if(coachKey!==takeKey()){coachKey='';$('coach').hidden=true}
  $('audioSec').hidden=vid;$('seg').hidden=!vid;$('segEdit').hidden=!S.lines.length||!!S.auto;$('auto').hidden=!S.auto;$('grab').hidden=!!S.auto||finding;$('find').hidden=!vid||!(S.need||finding);$('trBtn').hidden=!S.auto||!window.Translator||S.lines.every(l=>l.ko)
  $('play').disabled=$('cyc').disabled=$('recBtn').disabled=vid&&!S.lines.length
  if(vid&&L.sid){$('segT').textContent=`구절 ${li+1}  ${mmss(L.s)} ~ ${mmss(L.e)}`;if($('txt').dataset.k!==L.sid){$('txt').dataset.k=L.sid;$('tEn').value=L.en;$('tKo').value=L.ko||''}}
@@ -139,22 +139,26 @@ let mr=null
 const noMic=CAN_YT0?'마이크를 쓸 수 없어요. 주소창 옆 권한에서 마이크를 허용했는지 확인해 주세요.':'여기서는 마이크를 쓸 수 없어요. 크롬 같은 웹 브라우저에서 claude.ai로 이 페이지를 열면 녹음할 수 있어요.'
 const micFail=e=>say(e?.name==='NotFoundError'?'연결된 마이크를 찾지 못했어요.':noMic)
 async function mic(){if(!navigator.mediaDevices||!window.MediaRecorder)throw 0;return navigator.mediaDevices.getUserMedia({audio:true})}
-function take(st,ms){return new Promise(res=>{const bits=[],k=takeKey(),m=mr=new MediaRecorder(st),lim=setTimeout(()=>m.state!=='inactive'&&m.stop(),ms)
+// 녹음하는 동안 음성 인식도 함께 듣는다. 결과: {ok,key,blob,heard}
+// 인식기가 켜진 다음에 시작 신호(go)를 줘서 첫 단어를 놓치지 않게 한다
+async function take(st,ms,go,key=takeKey(),keepIt=true){const me=playing,ear=listen(st);await ear.ready
+ if(me!==playing){ear.stop();st.getTracks().forEach(t=>t.stop());return{ok:false}}
+ go();return new Promise(res=>{const bits=[],m=mr=new MediaRecorder(st),lim=setTimeout(()=>m.state!=='inactive'&&m.stop(),ms)
  m.ondataavailable=e=>e.data.size&&bits.push(e.data)
- m.onstop=()=>{clearTimeout(lim);st.getTracks().forEach(t=>t.stop());if(mr===m)mr=null;$('stage').classList.remove('recording','turn')
-  if(bits.length){if(takes.has(k))URL.revokeObjectURL(takes.get(k));takes.set(k,URL.createObjectURL(new Blob(bits,{type:m.mimeType})))}
-  $('recBtn').textContent=takes.has(takeKey())?'다시 녹음':'녹음만 하기';$('mine').disabled=!takes.has(takeKey());res(bits.length>0)}
+ m.onstop=()=>{clearTimeout(lim);ear.stop();st.getTracks().forEach(t=>t.stop());if(mr===m)mr=null;$('stage').classList.remove('recording','turn')
+  const blob=new Blob(bits,{type:m.mimeType})
+  if(bits.length&&keepIt){if(takes.has(key))URL.revokeObjectURL(takes.get(key));takes.set(key,URL.createObjectURL(blob))}
+  $('recBtn').textContent=takes.has(takeKey())?'다시 녹음':'녹음만 하기';$('mine').disabled=!takes.has(takeKey());res({ok:bits.length>0,key,blob,heard:ear.done})}
  m.start();$('stage').classList.add('recording');$('recBtn').textContent='녹음 끝내기'})}
 async function record(){
  if(mr){mr.stop();return}
  stop();const me=playing;let st;try{st=await mic()}catch(e){micFail(e);return}
  if(me!==playing){st.getTracks().forEach(t=>t.stop());return}
- say('녹음 중이에요. 지금 따라 불러 보세요.')
- if(await take(st,30000)&&me===playing)say('녹음했어요. ‘내 녹음 듣기’를 누르면 가수와 내 소리를 차례로 들려줘요.')}
+ const T=await take(st,30000,()=>say('녹음 중이에요. 지금 따라 불러 보세요.'));if(T.ok&&me===playing){say('녹음했어요. 아래에서 고칠 점을 확인하세요.');coach(T,0)}}
 async function compare(){const u=takes.get(takeKey());if(!u)return;const was=loop;loop=false;say('먼저 기준 소리예요.');const ok=await model();loop=was;if(!ok)return
  const me=playing;say('이제 내 목소리예요.');mineAu=new Audio(u)
  await new Promise(r=>{mineAu.onended=mineAu.onpause=mineAu.onerror=r;mineAu.play().catch(r)})
- if(me===playing)say('어떻게 달랐나요? 한 번 더 하려면 ‘듣고 따라 하기’를 누르세요.')}
+ if(me===playing)say('어떻게 달랐나요? 아래에서 고칠 점을 확인하고 한 번 더 해 보세요.')}
 // 가수 듣기 -> 내 차례 녹음 -> 가수와 내 목소리 비교를 한 번에
 let cycling=false,watching=false
 async function cycle(){if(cycling&&!mr){stop();say('');return}
@@ -167,20 +171,46 @@ async function cycle1(){
  const was=loop;loop=false;say('잘 들어 보세요.');const t0=Date.now(),ok=await model();loop=was
  if(!ok)return off()
  me=playing;const L=line(),len=VIDEO()?(L.e-L.s)/Math.max(.25,Math.min(rate,1))*1000:Math.max(2000,Date.now()-t0)
- say('내 차례! 지금 따라 부르세요');$('stage').classList.add('turn')
- if(await take(st,Math.min(30000,len*1.15+900))&&me===playing)await compare()}
+ const T=await take(st,Math.min(30000,len*1.15+900),()=>{say('내 차례! 지금 따라 부르세요');$('stage').classList.add('turn')});if(T.ok&&me===playing){coach(T,VIDEO()?len/1000:0);await compare()}}
 
-// ---- 알아듣는지 확인 ----
-const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let sr=null
-const norm=s=>s.toLowerCase().replace(/[’]/g,"'").replace(/\bgonna\b/g,'going to').replace(/\bwanna\b/g,'want to').replace(/\bgotta\b/g,'got to').replace(/[^a-z' ]/g,' ').split(/\s+/).filter(Boolean)
-function lcs(a,b){const m=a.map(()=>0),D=Array.from({length:a.length+1},()=>Array(b.length+1).fill(0));for(let i=a.length-1;i>=0;i--)for(let j=b.length-1;j>=0;j--)D[i][j]=a[i]===b[j]?D[i+1][j+1]+1:Math.max(D[i+1][j],D[i][j+1]);let i=0,j=0;while(i<a.length&&j<b.length){if(a[i]===b[j]){m[i]=1;i++;j++}else if(D[i+1][j]>=D[i][j+1])i++;else j++}return m}
-function check(){if(!line().en)return;if(sr){sr.stop();return}if(mr){say('녹음을 먼저 끝내 주세요.');return}stop();if(!SR){say('이 브라우저는 음성 인식을 지원하지 않아요. 크롬에서 열어 보세요.');return}
- const goal=norm(line().en);let got=false;sr=new SR;sr.lang='en-US';sr.maxAlternatives=1
- sr.onresult=e=>{got=true;const heard=e.results[0][0].transcript,m=lcs(goal,norm(heard)),n=m.reduce((a,b)=>a+b,0)
-  $('msg').innerHTML=`${goal.length}단어 중 ${n}단어를 알아들었어요: ${goal.map((w,i)=>m[i]?esc(w):`<b>${esc(w)}</b>`).join(' ')}`+(n<goal.length?'<br>빨간 단어는 다르게 들렸어요. 인식기가 들은 말: '+esc(heard):'')}
- sr.onerror=e=>{got=true;say(e.error==='no-speech'?'소리가 들리지 않았어요. 다시 해 볼까요?':e.error==='network'?'음성 인식 서버에 연결하지 못했어요.':noMic)}
- sr.onend=()=>{sr=null;$('check').textContent='알아듣는지 확인';if(!got)say('알아듣지 못했어요. 조금 더 크게 말해 보세요.')}
- try{sr.start();$('check').textContent='그만 듣기';say('듣고 있어요. 이 줄을 말해 보세요.')}catch{sr=null;say(noMic)}}
+// ---- 내 발음 피드백 ----
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition
+function listen(st){let r,err='',list=[];if(!SR||!line().en)return{stop(){},ready:0,done:Promise.resolve({err:'none',alts:[]})}
+ const track=st.getAudioTracks()[0].clone();let end,on;const ready=new Promise(ok=>{on=ok;setTimeout(ok,1200)}),done=new Promise(ok=>end=()=>{track.stop();const n=Math.max(0,...list.map(x=>x.length)),alts=[...new Set(Array.from({length:n},(_,i)=>list.map(x=>(x[i]||x[0]).transcript).join(' ').trim()))].filter(Boolean);ok({err:alts.length?'':err,alts})})
+ const open=withTrack=>{r=new SR;r.lang='en-US';r.maxAlternatives=5;r.continuous=true;r.interimResults=true;r.onresult=e=>{list=[...e.results]};r.onaudiostart=on;r.onerror=e=>{err=e.error;on()};r.onend=end;withTrack?r.start(track):r.start()}
+ try{open(true)}catch{try{open(false)}catch{err='none';on();end()}}
+ return{ready,done,stop(){try{r.stop()}catch{};setTimeout(()=>{end();try{r.abort()}catch{}},5000)}}}
+async function sound(blob,want){try{const b=await new OfflineAudioContext(1,1,16000).decodeAudioData(await blob.arrayBuffer());return Coach.flow(b.getChannelData(0),b.sampleRate,want,(line().en.match(/[,.;!?—:]\s/g)||[]).length)}catch{return null}}
+const SRFAIL={none:'이 브라우저에서는 단어별 피드백을 쓸 수 없어요. 컴퓨터의 크롬에서 열어 보세요.',network:'음성 인식에 연결하지 못해서 단어별 피드백을 만들지 못했어요. 인터넷 연결을 확인하고 다시 해 보세요.','not-allowed':'음성 인식이 허용되지 않았어요. 주소창 옆 권한에서 마이크를 허용해 주세요.','service-not-allowed':'이 브라우저에서는 음성 인식이 꺼져 있어요. 컴퓨터의 크롬에서 열어 보세요.'}
+const best3=new Map();let coachKey='',fixes=[]
+async function hear(T){const h=await T.heard;try{await need(h.alts.join(' '))}catch{}return h}
+async function coach(T,want){const box=$('coach');coachKey=T.key;fixes=[];box.hidden=false;box.innerHTML='<h2>이번 발음</h2><p>녹음을 듣고 고칠 점을 찾고 있어요.</p>'
+ const[h,f]=await Promise.all([hear(T),sound(T.blob,want)]);if(coachKey!==T.key||takeKey()!==T.key)return
+ const tips=[];let top='',body=''
+ if(f?.quiet)top='목소리가 거의 녹음되지 않았어요. 마이크에 조금 더 가까이, 더 크게 불러 보세요.'
+ else if(!line().en)top='이 구절의 영어 가사를 적으면 단어별로 고칠 점도 알려 드려요.'
+ else if(!h.alts.length)top=SRFAIL[h.err]||'무슨 말인지 알아듣지 못했어요. 노래하듯 부르면 어려울 수 있으니, 한 번은 말하듯 또박또박 읽어 보세요.'
+ else{const J=Coach.judge(Engine.analyse(line().en),h.alts),was=best3.get(T.key);best3.set(T.key,J.good);fixes=J.fixes.slice(0,3)
+  top=J.lost?'대부분의 단어가 가사와 다르게 들렸어요. 먼저 노래하지 말고 말하듯 천천히 읽어 보세요.':J.fixes.length?`힘주어 부를 ${J.total}단어 중 ${J.good}단어가 제대로 들렸어요.`:'힘주어 부를 단어가 모두 제대로 들렸어요.'
+  if(was!=null&&J.good>was)top+=` 지난번보다 ${J.good-was}단어 늘었어요.`
+  body=`<p class="heard" lang="en">${J.words.map(w=>w.s==='ok'?`<span>${esc(w.text)}</span>`:w.light?`<span class="lt">${esc(w.text)}</span>`:`<span class="bad"><b>${esc(w.text)}</b><small>${w.heard?esc(w.heard):'안 들림'}</small></span>`).join(' ')}</p>`
+  body+=fixes.map((w,n)=>`<div class="pt"><b>${esc(w.text)}<span>${w.heard?`‘${esc(w.heard)}’${w.close?' 소리와 헷갈렸어요':'처럼 들렸어요'}`:'들리지 않았어요'}</span></b><p>${esc(w.tip)}</p><div class="two"><button data-hear="${n}">듣기</button><button data-drill="${n}">이 부분만 다시</button></div><p class="res" id="res${n}" role="status"></p></div>`).join('')
+  if(J.fixes.length>3)body+=`<p class="hint">나머지 ${J.fixes.length-3}단어는 이 세 개를 고친 다음에 볼게요.</p>`}
+ if(f&&!f.quiet){const L=A.points.find(p=>p.t==='link'||p.t==='flap')
+  if(f.breaks)tips.push(`중간에 ${f.breaks}번 끊겼어요. `+(L?`‘${esc(range(L.i,L.j))}’처럼 이음줄이 있는 곳은 한 단어라고 생각하고 숨을 이어 가세요.`:'한 숨에 끝까지 이어 불러 보세요.'))
+  if(f.slow)tips.push('가수보다 느려요. 작은 점이 찍힌 단어를 더 짧고 흐리게 지나가면 박자가 맞아요.')
+  else if(f.fast&&!fixes.length)tips.push('가수보다 빨리 끝났어요. 큰 점이 찍힌 모음을 충분히 끌어 주세요.')}
+ if(!tips.length&&body&&!fixes.length)tips.push('이제 원곡과 번갈아 들으면서 길이와 세기까지 맞춰 보세요.')
+ box.innerHTML=`<h2>이번 발음</h2><p class="sum">${top}</p>${body}${tips.map(t=>`<p class="flow">${t}</p>`).join('')}${body?'<p class="hint">크롬의 음성 인식이 들은 말을 가사와 견준 결과예요. 앞뒤 말로 짐작해서 맞게 적거나 노래라서 잘못 들을 수도 있으니 참고로만 봐 주세요.</p>':''}`}
+// 틀린 단어를 앞뒤 단어와 함께 짧게 듣고 바로 다시 말해 본다
+const around=i=>{const W=A.words,stopAt=x=>/[,.;!?—:]/.test(W[x]?.post||'');return[i>0&&!stopAt(i-1)?i-1:i,i<W.length-1&&!stopAt(i)?i+1:i]}
+async function drill(n){if(mr){mr.stop();return}const w=fixes[n],out=$('res'+n),key=coachKey;if(!w)return;const[i,j]=around(w.i);stop();const me=playing;let st
+ try{st=await mic()}catch(e){micFail(e);out.textContent=$('msg').textContent;return}
+ out.textContent='잘 들어 보세요.';const ok=await speak(range(i,j),.7);if(!ok||me!==playing){st.getTracks().forEach(t=>t.stop());out.textContent='';return}
+ const T=await take(st,1800+(j-i+1)*600,()=>{out.textContent=`지금 말해 보세요: ${range(i,j)}`},key,false);if(!T.ok){out.textContent='';return}const h=await hear(T);if(coachKey!==key||!out.isConnected)return
+ if(!h.alts.length){out.textContent=SRFAIL[h.err]||'알아듣지 못했어요. 조금 더 크게 말해 보세요.';return}
+ const r=Coach.judge(Engine.analyse(range(i,j)),h.alts).words[w.i-i]
+ out.textContent=r.s==='ok'?'이번에는 제대로 들렸어요. 이제 줄 전체로 해 보세요.':r.heard?`아직 ‘${r.heard}’처럼 들려요. 위 설명대로 입 모양을 먼저 만들고 다시 해 보세요.`:'이 단어가 아직 안 들려요. 조금 더 또렷하게 말해 보세요.'}
 
 // ---- 원곡 소스: 음원 파일 또는 유튜브 ----
 // 유튜브는 다른 사이트의 플레이어를 허용하는 곳(직접 연 사이트)에서만 쓴다. Claude 아티팩트 안에서는 막혀 있다.
@@ -326,7 +356,8 @@ $('prev').onclick=()=>go(li-1);$('next').onclick=()=>go(li+1)
 $('cyc').onclick=cycle;$('find').onsubmit=findBy;$('first').onclick=firstNow;$('off-').onclick=()=>shift(-.5);$('off+').onclick=()=>shift(.5);$('trBtn').onclick=()=>{readyTr();say('해석을 준비하고 있어요. 처음에는 조금 걸려요.');const id=cur;translate(id).then(()=>say(song().lines.every(l=>!l.ko)?'이 브라우저에서는 자동 해석을 쓸 수 없어요. 영상의 해석 자막을 참고해 주세요.':''))};$('wrong').onclick=()=>{keep(cur,{mine:{...own[cur].mine,need:!own[cur].mine.need}});draw();if(!$('find').hidden)$('q').focus()}
 $('ytTop').onsubmit=newVideo;$('grab').onclick=grab;$('cont').onclick=contPlay;$('txt').onsubmit=putText;$('segEdit').onclick=e=>{const b=e.target.closest('[data-e]');if(b)edge(b.dataset.e)}
 $('play').onclick=()=>$('play').textContent==='멈추기'?stop():model()
-$('recBtn').onclick=record;$('mine').onclick=compare;$('check').onclick=check
+$('recBtn').onclick=record;$('mine').onclick=compare
+$('coach').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.drill)drill(+b.dataset.drill);else{const w=fixes[b.dataset.hear];if(w&&!mr){const[i,j]=around(w.i);part(i,j)}}}
 $('koBtn').onclick=()=>{koOn=!koOn;draw()}
 $('rate').oninput=e=>{rate=+e.target.value;$('rateV').textContent=rate.toFixed(2)+'배';if(!syncing&&srcReady()&&(!onYt()||watching))med.rate(rate);ui()}
 $('addBtn').onclick=()=>{if(editing)$('form').reset();openForm(null)};$('editBtn').onclick=()=>openForm(cur);$('fX').onclick=()=>$('dlg').close();$('form').onsubmit=save
